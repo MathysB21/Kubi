@@ -4,6 +4,8 @@ Recipient: Wilhelm (W)
 Deadline: November 16th (73 Days Remaining)
 Core Concept: A physical, interactive desk companion cube designed to assist with productivity and inject a bit of personality into the workspace, relying entirely on physical manipulation rather than buttons.
 
+Note: this is the original plan from September 2026, corrected where the build went another way. The hardware as built is in "Kubi Architecture and Wiring Guide.md"; if the two disagree, the guide is right.
+
 1. Hardware & Physical Build
 
 Dimensions: ~10cm x 10cm x 10cm (10cm³). Exterior made of custom-built wood (e.g., hardwood). Internal volume of roughly 7.5cm³ depending on wood thickness (leaving plenty of room for all components).
@@ -16,9 +18,9 @@ Display: 2-inch Full-Color IPS LCD (240x320 Resolution, SPI Interface). Gives pl
 
 Power:
 
-Battery: 3x high-capacity 18650 lithium-ion cells wired in parallel (~10,000mAh total). With the ESP32's low power draw, this will run for several days unplugged.
+Battery: 2x INR18650-26E lithium-ion cells wired in parallel (5,200mAh total), roughly 15-25 hours per charge.
 
-Management: A power-bank module (e.g., IP5328P or IP5306) providing pass-through charging via USB-C to protect battery health when plugged in long-term.
+Management: a protected TP4056 USB-C charger board, then an MT3608 boost board set to 5 V. Charge with a USB-A to USB-C cable; a USB-C to USB-C cable does not charge it.
 
 Storage (Reliability): No SD Card required! The ESP32's internal 4MB Solid State Flash Memory will be partitioned using LittleFS. This prevents the corruption issues common with Raspberry Pi OS.
 
@@ -28,9 +30,9 @@ DF Robot 10 DOF IMU Sensor (SEN0140): A single breakout board on the I2C bus con
 
 Audio:
 
-Amplifier: MAX98357A I2S 3W Class D Amplifier Breakout.
+Amplifier: PAM8403, fed from the ESP32's built-in DAC (no MAX98357A was in stock).
 
-Speaker: 3W 8Ω Enclosed Speaker (provides a built-in acoustic chamber for punchier, clearer 8-bit chimes).
+Speakers: two 4Ω laptop speakers.
 
 2. Interaction Design (The "No Button" Rule)
 
@@ -116,7 +118,7 @@ Every hour, the ESP32 uses HTTPClient to download the raw .ics text file.
 
 A lightweight C++ parser strips out VEVENT, DTSTART, DTEND, and SUMMARY for the next 3 days, storing them in a C++ struct array in RAM for instant display.
 
-6. Budget Estimation (Realistic ZAR)
+6. Budget Estimation (Realistic ZAR, the September estimate for the parts first planned)
 
 ESP32-WROOM Devboard: R0 (Already owned)
 

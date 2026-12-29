@@ -1,5 +1,6 @@
 // Flat-battery check: does Kubi come back from flat cells, and only when he
-// should? Runs the real BatteryMonitor and BatterySleepGuard (Battery.h).
+// should? Runs the real BatteryMonitor, BatterySleepGuard and BatteryStartup
+// (Battery.h), the same decisions main.cpp follows.
 //
 //   powershell -ExecutionPolicy Bypass -File firmware/sim/battery_check.ps1
 //
@@ -9,8 +10,8 @@
 // The figures are datasheet or bench values, not a recording of the cube: it
 // tests the decisions, it does not predict minutes.
 //
-// main.cpp's wiring of the two classes is repeated here in step(); keep it in
-// line with checkBatterySleep(), checkFlatStart() and updateBattery().
+// Not covered: the hardware part left in main.cpp (which reset or wake it was,
+// the pins, the screen, NVS and deep sleep itself).
 #include "Battery.h"
 #include <stdio.h>
 #include <initializer_list>
@@ -20,12 +21,16 @@ struct Cube {
     double ah;                 // charge left, 0..5.2
     double chargerA;           // 0 = unplugged
     bool guarded;              // false = the firmware before 2026-12-29
+    bool useMark = true;       // false = as if the start mark were never stored
+    double blindS = 0;         // how long the charger's 4.2 V hides the cells
     // Kubi
     enum { OFF, ASLEEP, RUNNING } mode = OFF;
     bool cut = false;
     BatteryMonitor mon;
-    BatterySleepGuard guard = {};
-    double t = 0, nextCheck = 0, nextRead = 0, startedAt = -1;
+    BatterySleepGuard guard = {}; // RTC memory
+    bool forced = false, marked = false; // BatteryStartup, kept for the whole start
+    bool nvsMark = false;
+    double t = 0, nextCheck = 0, nextRead = 0, startedAt = -1, blindUntil = 0;
     int starts = 0, deaths = 0;
     double volts = 0;
 
@@ -38,12 +43,23 @@ struct Cube {
         return V[11];
     }
 
-    void start() { mode = RUNNING; starts++; startedAt = t; mon = BatteryMonitor(); nextRead = t + 10; }
-    void sleep(bool charging) { mode = ASLEEP; guard.begin(charging); nextCheck = t + 60; }
+    // A fresh BatteryStartup per boot, as on the cube
+    void start(const BatteryStartup& b) {
+        forced = b.forced;
+        marked = b.marked;
+        mode = RUNNING; starts++; startedAt = t; mon = BatteryMonitor(); nextRead = t + 10;
+    }
+    void sleep() { mode = ASLEEP; nextCheck = t + 60; }
+    double reading() const { return t < blindUntil ? 4.2 : volts; }
+    void pickUpFromNap() {
+        BatteryStartup b(guard);
+        if (b.napPickup((float)reading())) start(b);
+        else sleep();
+    }
 
     void step(double dt) {
         t += dt;
-        if (cut && chargerA > 0) cut = false;
+        if (cut && chargerA > 0) { cut = false; blindUntil = t + blindS; }
         double load = mode == RUNNING ? 0.30 : mode == ASLEEP ? 0.02 : 0.0;
         double rest = ocv(ah);
         double in = chargerA <= 0 ? 0 : rest < 2.9 ? 0.13 : chargerA;
@@ -56,21 +72,31 @@ struct Cube {
 
         if (!cut && volts <= 2.5 && net < 0) { // the protection lets go
             cut = true;
-            if (mode != OFF) { mode = OFF; deaths++; }
+            if (mode != OFF) { mode = OFF; deaths++; guard = {}; }
             return;
         }
         if (cut) return;
         if (mode == OFF) {         // power just came (back) on
-            if (!guarded || volts >= BATTERY_START_V) start();
-            else sleep(true);
+            BatteryStartup b(guard);
+            bool mark = useMark && nvsMark;
+            bool go = b.powerOn((float)reading(), mark);
+            if (guarded) nvsMark = mark;
+            if (go || !guarded) start(b);
+            else sleep();
         } else if (mode == ASLEEP && t >= nextCheck) {
             nextCheck = t + 60;
-            if (guard.readyToStart((float)volts)) start();
+            BatteryStartup b(guard);
+            if (b.timerWake((float)reading())) start(b);
         } else if (mode == RUNNING && t >= nextRead) {
             nextRead = t + 2;
-            mon.update((float)volts, (uint32_t)(t * 1000));
-            if (mon.empty() || (guarded && mon.critical()))
-                sleep(mon.state() != BATTERY_DRAINING || !mon.sure());
+            mon.update((float)reading(), (uint32_t)(t * 1000));
+            BatteryStartup b(guard);
+            b.forced = forced;
+            b.marked = marked;
+            bool down = guarded ? b.mustSleep(mon) : mon.empty();
+            if (b.takeMark((uint32_t)((t - startedAt) * 1000), down)) nvsMark = false;
+            marked = b.marked;
+            if (down) { b.beginSleep(mon); sleep(); }
         }
     }
     void run(double seconds) { for (double e = t + seconds; t < e;) step(0.5); }
@@ -120,6 +146,79 @@ int main() {
         Cube c = cube(3.0, 0, true);
         c.run(3600);
         check(c.starts == 1 && c.startedAt <= 1 && c.mode == Cube::RUNNING, "starts at once, no waiting");
+    }
+
+    printf("Flat cells look full: the charger's 4.2 V hides them as power returns\n");
+    {
+        // Too little charge to last until critical() notices: the start dies
+        Cube c = cube(0.0005, 0.5, true);
+        c.cut = true;
+        c.blindS = 3;
+        Cube noMark = c;
+        noMark.useMark = false;
+        c.run(6 * 3600);
+        noMark.run(1800);
+        printf("  with the mark: %d starts, %d deaths; without: %d deaths in 30 min\n", c.starts, c.deaths, noMark.deaths);
+        check(c.deaths == 1 && c.starts == 2 && c.mode == Cube::RUNNING, "one failed start, then charges first and stays up");
+        check(noMark.deaths > 5, "without the mark he would keep failing (so this tests the mark)");
+        check(!c.nvsMark, "the mark is gone once a start has held");
+    }
+    {
+        Cube c = cube(0.02, 0.5, true);
+        c.cut = true;
+        c.blindS = 3;
+        c.run(300);
+        check(c.starts == 1 && c.deaths == 0 && c.mode == Cube::ASLEEP, "with a little left he notices and sleeps before dying");
+        check(!c.nvsMark, "and a planned sleep leaves no mark");
+    }
+
+    printf("Start mark on its own\n");
+    {
+        BatterySleepGuard g = {};
+        auto powerOn = [&](float v, bool& mark) { return BatteryStartup(g).powerOn(v, mark); };
+        bool m = false;
+        check(powerOn(3.9f, m) && m, "a normal start is marked");
+        m = true;
+        check(powerOn(3.9f, m) && m, "after a failed start, healthy cells still start");
+        m = true;
+        check(!powerOn(3.6f, m) && !m && g.charging, "after a failed start, weak cells charge first");
+        m = true;
+        check(!powerOn(4.2f, m), "after a failed start, a suspicious 4.2 V charges first");
+        m = true;
+        check(powerOn(0.2f, m) && m, "no cells (ESP32's own USB): starts, mark untouched");
+        BatteryStartup b(g);
+        m = false;
+        b.powerOn(3.9f, m);
+        check(!b.takeMark(59000, false) && b.takeMark(61000, false) && !b.takeMark(62000, false), "cleared once, after a minute");
+        g.begin(true);
+        BatteryStartup f(g);
+        for (int i = 0; i < 119; i++) f.timerWake(2.8f);
+        BatteryMonitor low;
+        for (int i = 1; i < 60; i++) low.update(2.8f, i * 2000);
+        check(low.critical() && f.timerWake(2.8f) && f.forced && !f.mustSleep(low), "started after giving up waiting: stays up on low readings");
+    }
+
+    printf("Picked up from a nap\n");
+    {
+        Cube c = cube(0.12, 0, true);   // ~3.15 V
+        c.volts = Cube::ocv(c.ah);
+        c.pickUpFromNap();
+        check(c.mode == Cube::ASLEEP && c.starts == 0, "flat: does not start");
+        c.run(1800);
+        check(c.mode == Cube::ASLEEP, "and stays asleep without the charger");
+        c.chargerA = 0.5;
+        c.run(3 * 3600);
+        check(c.mode == Cube::RUNNING && c.starts == 1 && c.deaths == 0, "starts once charged");
+
+        Cube slow = cube(0.12, 0.5, true); // napped flat with the charger already in
+        slow.volts = Cube::ocv(slow.ah) + 0.05;
+        slow.pickUpFromNap();
+        slow.run(3 * 3600);
+        check(slow.starts == 1 && slow.mode == Cube::RUNNING, "flat but already charging: notices the climb and starts");
+
+        BatterySleepGuard g = {};
+        check(BatteryStartup(g).napPickup(3.35f), "low but not flat: wakes normally");
+        check(BatteryStartup(g).napPickup(0.2f), "no cells (ESP32's own USB): wakes normally");
     }
 
     printf("Guard on its own\n");

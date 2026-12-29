@@ -342,3 +342,65 @@ private:
         _resync = true;  // let the shown percent follow the reading for a while
     }
 };
+
+// Every "may Kubi run on these cells?" decision, for one start. main.cpp feeds
+// it readings and does the hardware part (pins, screen, NVS, deep sleep);
+// battery_check.ps1 runs this same code against simulated cells. The guard
+// outlives a start (RTC memory), this does not.
+//
+// The start mark: when power comes back, the cells may only be joining the
+// circuit, and until they do the charger's own 4.2 V shows, so flat cells can
+// look full. So a start is marked in NVS ("startTry") and unmarked once it has
+// held for a minute; finding the mark at power-on means the last start died.
+struct BatteryStartup {
+    BatterySleepGuard& guard;
+    bool forced = false;  // started after gaveUpWaiting(): stay up
+    bool marked = false;  // this start set the mark
+
+    explicit BatteryStartup(BatterySleepGuard& g) : guard(g) {}
+
+    // The minute check in battery sleep. True = start, false = sleep on.
+    bool timerWake(float v) {
+        if (!guard.readyToStart(v)) return false;
+        forced = guard.gaveUpWaiting();
+        return true;
+    }
+
+    // Power just came (back) on. True = start, false = charge first. The caller
+    // stores mark again if this changed it.
+    bool powerOn(float v, bool& mark) {
+        if (v < BATTERY_PRESENT_V) return true; // no cells: the ESP32's own USB
+        bool suspect = mark && (v < BATTERY_WAKE_V || v > 4.10f);
+        mark = marked = v >= BATTERY_START_V && !suspect;
+        if (!marked) guard.begin(true);
+        return marked;
+    }
+
+    // Picked up from a nap. True = start, false = nothing left, sleep.
+    bool napPickup(float v) {
+        if (v < BATTERY_PRESENT_V || v >= BATTERY_EMPTY_V) return true;
+        guard.begin(false);
+        return false;
+    }
+
+    // While running: time to go into battery sleep?
+    bool mustSleep(const BatteryMonitor& m) const {
+        return m.empty() || (m.critical() && !forced);
+    }
+
+    // Going into battery sleep. Returns whether the charger seems to be in: too
+    // flat while charging, or just started so not sure.
+    bool beginSleep(const BatteryMonitor& m) {
+        bool charging = m.state() != BATTERY_DRAINING || !m.sure();
+        guard.begin(charging);
+        return charging;
+    }
+
+    // True once, when the stored mark can go: the start held for a minute, or
+    // is ending on purpose.
+    bool takeMark(uint32_t upMs, bool ending) {
+        if (!marked || (!ending && upMs <= 60000UL)) return false;
+        marked = false;
+        return true;
+    }
+};

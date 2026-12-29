@@ -548,8 +548,7 @@ RTC_DATA_ATTR static bool batterySleeping = false;
 RTC_DATA_ATTR static BatterySleepGuard batteryGuard;
 #define BATTERY_SLEEP_CHECK_S 60
 static volatile bool batteryEmpty = false;
-static bool batteryStartForced = false; // started after gaveUpWaiting(): stay up
-static bool startMarked = false;        // NVS "startTry" is set for this start
+static BatteryStartup batteryStart(batteryGuard); // the decisions; here only the hardware part
 
 // A dim message for a few seconds: signs of life while too flat to start. Only
 // the backlight pin is released, the amp inputs stay held low.
@@ -572,11 +571,10 @@ static void showFlatMessage(const char* text) {
 static void checkBatterySleep() {
   if (!batterySleeping) return;
   if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
-    if (!batteryGuard.readyToStart(readBatteryVolts())) {
+    if (!batteryStart.timerWake(readBatteryVolts())) {
       if (batteryGuard.charging) showFlatMessage("Charging up - back soon!");
       batterySleepNow();
     }
-    batteryStartForced = batteryGuard.gaveUpWaiting();
   }
   batterySleeping = false; // charged enough, or reset: start up properly
 }
@@ -586,40 +584,30 @@ static void setStartMark(bool on) {
   p.begin("kubi_settings", false);
   p.putBool("startTry", on);
   p.end();
-  startMarked = on;
 }
 
 // Power just came (back) on: with flat cells, charge first and start later.
-// The cells may only be joining the circuit now, and until they do the charger's
-// own 4.2 V shows, so a flat cell can look full here. The start mark catches
-// that: it is set before a start and cleared after a minute of running, so
-// finding it means the last start died.
+// NVS "startTry" is the start mark, see BatteryStartup.
 static void checkFlatStart() {
   esp_reset_reason_t why = esp_reset_reason();
   if (why != ESP_RST_POWERON && why != ESP_RST_BROWNOUT) return;
   delay(1000); // let the reading settle
   float v = readBatteryVolts();
-  if (v < BATTERY_PRESENT_V) return; // no cells: running from the ESP32's USB
   Preferences p;
   p.begin("kubi_settings", true);
-  bool lastDied = p.getBool("startTry", false);
+  bool stored = p.getBool("startTry", false);
   p.end();
-  bool suspect = lastDied && (v < BATTERY_WAKE_V || v > 4.10f);
-  if (v >= BATTERY_START_V && !suspect) {
-    setStartMark(true);
-    return;
-  }
-  if (lastDied) setStartMark(false);
-  batteryGuard.begin(true);
+  bool mark = stored;
+  bool start = batteryStart.powerOn(v, mark);
+  if (mark != stored) setStartMark(mark);
+  if (start) return;
   showFlatMessage("Charging up - back soon!");
   batterySleepNow();
 }
 
 // Picked up from a nap with nothing left: say so instead of starting
 static void checkFlatNapWake() {
-  float v = readBatteryVolts();
-  if (v < BATTERY_PRESENT_V || v >= BATTERY_EMPTY_V) return;
-  batteryGuard.begin(false);
+  if (batteryStart.napPickup(readBatteryVolts())) return;
   showFlatMessage("Battery empty - charge me!");
   batterySleepNow();
 }
@@ -627,8 +615,7 @@ static void checkFlatNapWake() {
 static bool reminderQuietHours();
 
 static void enterBatterySleep() {
-  // Too flat while charging, or just started so not sure: the charger is in
-  bool charging = battery.state() != BATTERY_DRAINING || !battery.sure();
+  bool charging = batteryStart.beginSleep(battery);
   Serial.printf("[BATTERY] Empty (%.2f V): sleeping until charged\n", battery.voltage());
   display.requestWake();
   display.drawBootScreen(charging ? "Charging up - back soon!" : "Battery empty - charge me!");
@@ -637,8 +624,7 @@ static void enterBatterySleep() {
   display.powerDown();
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
-  if (startMarked) setStartMark(false); // this start ended on purpose
-  batteryGuard.begin(charging);
+  if (batteryStart.takeMark(millis(), true)) setStartMark(false); // ended on purpose
   Serial.flush();
   batterySleepNow();
 }
@@ -668,10 +654,10 @@ static void updateBattery() {
   // 4 = "checking": just started, not yet sure whether the charger is in
   batteryStateCode = (battery.state() == BATTERY_DISCONNECTED || battery.sure()) ? battery.state() : 4;
   batteryMinutesLeft = battery.minutesLeft();
-  if (battery.empty() || (battery.critical() && !batteryStartForced)) {
+  if (batteryStart.mustSleep(battery)) {
     batteryEmpty = true; // the hardware loop shuts down
   }
-  if (startMarked && millis() > 60000UL) setStartMark(false); // this start held
+  if (batteryStart.takeMark(millis(), false)) setStartMark(false); // this start held
 
   // Keep the learned drain/charge rates across restarts (NVS "drainRate",
   // "chargeRate"), checked every 10 minutes and written only when one moved by

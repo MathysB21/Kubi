@@ -155,7 +155,7 @@ Power chain (decided 12 Oct; the DFRobot DFR0969 board is 104 mm long and only f
 
 Set the MT3608 to 5.0-5.1 V with a multimeter BEFORE anything is connected to its output: these boards often ship set to 12 V or more, which kills the ESP32 and the amp instantly. Turn the brass trimmer while measuring OUT+ to OUT-, powered from the cells.
 
-The TP4056's own over-discharge cut-off is 2.5 V, which is deep for an 18650; the firmware will shut down at ~3.3 V using the battery-sense divider (Step 4). Use two identical cells from the same batch at the same charge.
+The TP4056's own over-discharge cut-off is 2.5 V, which is deep for an 18650; the firmware shuts down at ~3.3 V using the battery-sense divider (Step 4). Use two identical cells from the same batch at the same charge.
 
 Not fitted yet: a power switch (slide switch in the TP4056 OUT+ to MT3608 IN+ wire, so the cube can be turned off while it still charges), and load sharing (P-MOSFET + Schottky + 100k, so the cube runs from USB while plugged in instead of holding the cells at 4.2 V). Leave a spot on the back wall for the switch.
 

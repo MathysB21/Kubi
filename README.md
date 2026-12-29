@@ -154,7 +154,7 @@ Audio is synthesized on the ESP32 and played through its built-in DAC into a PAM
 ### GPIO Pin Mapping Table
 | ESP32 Pin | Subsystem | Module Pin | Protocol / Function | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| **`VIN` / `5V`** | Power | `VIN` | 5V DC | 5V rail from battery power bank module |
+| **`VIN` / `5V`** | Power | `VIN` | 5V DC | 5V rail from the MT3608 boost board |
 | **`3V3`** | Power | `VCC` | 3.3V DC | Regulated logic power for sensors & display |
 | **`GND`** | Power | `GND` | Common Ground | Common ground across all modules |
 | **`GPIO 18`** | Display | `SCL` / `CLK` | SPI Clock | Hardware SPI Clock (`SCK`) |
@@ -168,7 +168,7 @@ Audio is synthesized on the ESP32 and played through its built-in DAC into a PAM
 | **`GPIO 25`** | Audio | PAM8403 `L` in | DAC1 | Left channel, analog (ESP32 built-in 8-bit DAC) |
 | **`GPIO 26`** | Audio | PAM8403 `R` in | DAC2 | Right channel, analog |
 | **`VIN` / `GND`** | Audio | PAM8403 `power +` / `−`, input `G` | 5V | Amp power and signal ground |
-| **`GPIO 34`** | Power | Battery divider midpoint | ADC1 | Cell voltage / 2 (10k/10k from battery +, optional 100 nF to GND); battery % (not read yet) |
+| **`GPIO 34`** | Power | Battery divider midpoint | ADC1 | Cell voltage / 2 (10k/10k from battery +, optional 100 nF to GND); battery % and the low-battery shutdown |
 
 With `KUBI_AUDIO_INTERNAL_DAC` removed from `platformio.ini`, audio goes over I2S to a MAX98357A instead: `BCLK` GPIO 26, `LRC` GPIO 25, `DIN` GPIO 27.
 

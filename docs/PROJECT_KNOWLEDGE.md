@@ -2,7 +2,7 @@
 
 Welcome to the central engineering knowledge document for **Project Kubi** — an interactive, haptic ESP32 desk companion cube.
 
-This document serves as the single source of truth for hardware specifications, firmware architecture, software-in-the-loop (SITL) simulation, user interaction models, audio synthesis, and companion web dashboard integration.
+The hardware as built (parts, pins, ports, power) is in `docs/Kubi Architecture and Wiring Guide.md`; if this document disagrees with it, the guide is right. This document covers firmware architecture, software-in-the-loop (SITL) simulation, user interaction models, audio synthesis, and companion web dashboard integration.
 
 ---
 
@@ -22,11 +22,11 @@ This document serves as the single source of truth for hardware specifications, 
 | :--- | :--- | :--- | :--- | :--- |
 | **Brain** | ESP32-WROOM-32 (30-pin) | Dual-Core 240MHz | N/A | Core 0: Network & Web; Core 1: Hardware & UI |
 | **Display** | 2.0" IPS LCD (ST7789, 240×320) | SPI | SCL: `18`, SDA: `23`, CS: `5`, DC: `2`, RST: `4` | Wide viewing angles, 16-bit RGB565 color |
-| **Backlight** | ST7789 LED Backlight | PWM | `15` | Duty cycle 0–255, night mode dimming |
+| **Backlight** | ST7789 LED Backlight | PWM | `32` | Levels 0–255 on a 12-bit PWM, night mode dimming |
 | **Motion & Temp** | DF Robot 10 DOF (ADXL345 + BMP280)| I2C (Wire) | SDA: `21`, SCL: `22` | Orientation, tap, shake, slam, room temp |
-| **Audio** | MAX98357A I2S 3W Class D Amp | I2S | BCLK: `26`, LRC: `25`, DIN: `27` | 8-bit square-wave synth over I2S |
-| **Speaker** | 3W 8Ω Enclosed Speaker | Analog Output | N/A | Built-in acoustic chamber for punchy retro sound |
-| **Power** | 3× 18650 Li-ion Cells (~10,000mAh) | IP5328P / IP5306 | VIN / 5V | Pass-through USB-C charging, multi-day battery life |
+| **Audio** | PAM8403 amplifier | ESP32 built-in DAC (analog) | L: `25`, R: `26` | 8-bit chime synth, build flag `KUBI_AUDIO_INTERNAL_DAC` |
+| **Speakers** | 2× 4Ω laptop speakers | Analog Output | N/A | Left and right from the PAM8403 |
+| **Power** | 2× INR18650-26E in parallel (5,200 mAh) | TP4056 USB-C charger, MT3608 boost to 5 V | VIN / 5V, cell voltage on `34` | 15-25 hours per charge; charge with a USB-A to USB-C cable |
 
 ---
 
@@ -170,7 +170,7 @@ The front display adapts dynamically based on which of the four side faces rests
 
 ## 7. Chime Audio Palette & Sound Synthesis
 
-Audio is synthesized over I2S to the MAX98357A amplifier in hardware, and through an authentic 8-bit square-wave synthesizer in the desktop simulator.
+Audio is synthesized on the ESP32 and played through its built-in DAC into the PAM8403 amplifier in hardware, and through an authentic 8-bit square-wave synthesizer in the desktop simulator.
 
 | Chime Enum | Melodic Sequence | Durations | Usage Context |
 | :--- | :--- | :--- | :--- |
