@@ -26,7 +26,7 @@ export const STAGES: Stage[] = [
       { id: "p4", text: "Solder TP4056 OUT+ to MT3608 IN+ and OUT- to IN- (~5 cm). Leave the MT3608 output unconnected." },
       { id: "p5", text: "Insert both cells." },
       { id: "p6", text: "Set the MT3608: meter clipped to OUT+ / OUT- the whole time, turn the brass trimmer half a turn at a time until it reads 5.0-5.1 V. Never above 5.5 V. Do not continue until it does.", warn: true },
-      { id: "p7", text: "Plug USB-C into the TP4056: red LED = charging, green = full. Unplug." },
+      { id: "p7", text: "Plug USB-C into the TP4056: the red LED comes on (it stays on when full, there is no green one). Unplug." },
       { id: "p8", text: "Cells out. Solder a red ~10 cm wire to MT3608 OUT+ and a black one to OUT-. Label them 5V and GND." },
     ],
     check: "Cells in: MT3608 output reads 5.0-5.1 V. Cells out again before stage 2.",

@@ -153,6 +153,8 @@ Power chain (decided 12 Oct; the DFRobot DFR0969 board is 104 mm long and only f
     -> MT3608 boost board, set to 5.0 V
     -> perfboard 5V / GND
 
+Lights: the charger board has one red LED, on whenever its USB-C gets power, also once the cells are full. There is no "full" light; the app shows that. The ESP32 board has its own red and blue LEDs, on all the time while it runs, so don't take its red one for the charger's.
+
 Set the MT3608 to 5.0-5.1 V with a multimeter BEFORE anything is connected to its output: these boards often ship set to 12 V or more, which kills the ESP32 and the amp instantly. Turn the brass trimmer while measuring OUT+ to OUT-, powered from the cells.
 
 The TP4056's own over-discharge cut-off is 2.5 V, which is deep for an 18650; the firmware shuts down at ~3.3 V using the battery-sense divider (Step 4). Use two identical cells from the same batch at the same charge.

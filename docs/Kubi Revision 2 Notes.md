@@ -10,8 +10,8 @@ is: it's Wilhelm's, and it works. Ordered roughly by how much each one matters.
   30 minutes of "Checking if I'm charging..."). Wire the TP4056's CHRG pin
   (low while charging) to GPIO 35 and STDBY (low when full) to GPIO 39. Both
   are input-only pins with no internal pull-ups: add 10 kΩ pull-ups to 3.3 V.
-  The board's LEDs pull those pins towards the USB's 5 V, so check the voltage
-  at the pin with USB in and charging finished, and add a series diode or a
+  An LED on the board pulls its pin towards the USB's 5 V, so check the voltage
+  at both pins with USB in and charging finished, and add a series diode or a
   small transistor if it goes above 3.3 V. Then `BatteryMonitor` takes the
   state from the pins and the voltage only gives the percentage.
 - **A charging port that takes any cable.** The TP4056 board only charges from
