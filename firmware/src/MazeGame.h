@@ -34,12 +34,23 @@ public:
     void begin();
     void loadBoard(int index);
 
-    // Back to board 1 with every best time forgotten (NVS mzCur, mzb<n>).
-    // Hardware loop only; reloads board 1 if the maze is up.
+    // Load the best times (NVS mzt<n>, 100 boards each, tenths of a second in
+    // 16 bits). Converts the older one-key-per-board times once, and when the
+    // firmware brought new boards moves on to the first unsolved one. Call it
+    // in setup(); anything that needs the times calls it as well.
+    static void loadProgress();
+    // Back to board 1 with every best time forgotten. Trophies and the gold
+    // skin stay: they were earned. Hardware loop only; reloads board 1 if the
+    // maze is up.
     void resetProgress(bool mazeUp);
-    // The saved board index (0-based) and how many boards have a best time.
-    // Reads NVS only, so any task may call it.
-    static void readProgress(int& current, int& solved);
+    // The saved board index (0-based), how many boards have a best time, and
+    // the most that ever had one (what the trophies go by). Any task may call it.
+    static void readProgress(int& current, int& solved, int& top);
+
+    // The gold skin: every board in gold. Only once all boards were solved.
+    static bool goldUnlocked();
+    static bool goldOn();
+    static void setGold(bool on);   // any task; saved in NVS "goldSkin"
 
     // Feed the raw accelerometer (m/s^2) every loop iteration while the maze
     // face is up. Steering is real gravity: the reading's distance from the
@@ -93,6 +104,8 @@ private:
     uint32_t _finishMs;
     uint32_t _best;
     bool     _newBest;
+    int      _trophy;              // MAZE_TROPHIES index just earned, -1 = none
+    bool     _drawnGold;           // skin the board was last painted in
     float    _ballScale;           // 1 = normal, shrinks while falling
 
     void step(float dt, float tiltX, float tiltY);
@@ -109,6 +122,7 @@ private:
     bool _needFull;                // board changed: repaint everything
 
     char cellAt(int c, int r) const;
+    const struct MazeTheme& theme() const;
     int  screenCols() const { return _transposed ? MAZE_ROWS : MAZE_COLS; }
     int  screenRows() const { return _transposed ? MAZE_COLS : MAZE_ROWS; }
     void layout(TFT_eSPI& tft);

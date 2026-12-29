@@ -124,11 +124,14 @@ void setupAPIRoutes(AsyncWebServer& server) {
         doc["nightPreview"] = nightPreviewUntil != 0;
 
         // Maze progress: the board he is on (1-based) and how many have a best time
-        int mazeCurrent = 0, mazeSolved = 0;
-        MazeGame::readProgress(mazeCurrent, mazeSolved);
+        int mazeCurrent = 0, mazeSolved = 0, mazeTop = 0;
+        MazeGame::readProgress(mazeCurrent, mazeSolved, mazeTop);
         doc["mazeBoard"] = mazeCurrent + 1;
         doc["mazeCount"] = MAZE_BOARD_COUNT;
         doc["mazeSolved"] = mazeSolved;
+        doc["mazeTop"] = mazeTop;                       // trophies go by this
+        doc["goldUnlocked"] = MazeGame::goldUnlocked();
+        doc["goldSkin"] = MazeGame::goldOn();
 
         serializeJson(doc, *response);
         request->send(response);
@@ -281,6 +284,9 @@ void setupAPIRoutes(AsyncWebServer& server) {
                 nightPreviewUntil = jsonObj["nightPreview"].as<bool>() ? millis() + NIGHT_PREVIEW_MS : 0;
             }
         }
+
+        // The gold skin (refused until every maze board is solved)
+        if (jsonObj["goldSkin"].is<bool>()) MazeGame::setGold(jsonObj["goldSkin"].as<bool>());
 
         // 5. Screen sleep timeout (minutes, 0 = never)
         if (jsonObj["sleepTimeoutMin"].is<int>()) {

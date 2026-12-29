@@ -1097,6 +1097,7 @@ void setup() {
   // Retired with the calendar face (TSK-422): drop leftovers from older firmware
   preferences.remove("icalUrl");
   preferences.end();
+  MazeGame::loadProgress(); // best times; before the web server can ask for them
   if (LittleFS.exists("/calendar.ics")) {
     LittleFS.remove("/calendar.ics");
   }

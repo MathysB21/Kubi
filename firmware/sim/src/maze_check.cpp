@@ -1,4 +1,5 @@
-// Maze board checker: proves every board in MazeBoards.cpp can be played.
+// Maze board checker: proves every board (MazeBoards.cpp and the packed ones in
+// MazePack.cpp) can be played.
 //
 //   powershell -ExecutionPolicy Bypass -File firmware/sim/maze_check.ps1
 //
@@ -32,6 +33,8 @@
 //
 // Options:
 //   --show N   print board N with the autopilot's route marked '.'
+//   --part K N check every Nth board from the Kth (maze_check.ps1 runs parts
+//              side by side)
 //   --grade    difficulty ladder: the shaky pilot at 1.6x, 2x and 2.5x speed,
 //              three seeds each, falls per speed and a score (used to order
 //              the boards easiest first; information only)
@@ -341,7 +344,8 @@ static bool mappingTest() {
 
 // --show N: print board N (1-based) with the autopilot's route marked '.'
 static void showBoard(int i) {
-    const MazeBoard& b = MAZE_BOARDS[i];
+    MazeBoardView view(i);
+    const MazeBoard& b = view.board();
     Cell s = { 1, 1 }, gl = { 1, 1 };
     for (int r = 0; r < MAZE_ROWS; r++)
         for (int c = 0; c < MAZE_COLS && b.rows[r][c]; c++) {
@@ -356,7 +360,96 @@ static void showBoard(int i) {
     for (int r = 0; r < MAZE_ROWS; r++) printf("   %s\n", grid[r]);
 }
 
+// --progress / --progress-gold: what the player has must survive. The first
+// starts from the old one-key-per-board best times (fifty solved, on board 25),
+// the second one win short of all boards. Each needs a fresh process and
+// working directory.
+static int progressFailures = 0;
+static void expect(bool ok, const char* what) {
+    printf("  %s %s\n", ok ? "PASS" : "FAIL", what);
+    if (!ok) progressFailures++;
+}
+static void winBoard(MazeGame& g, uint32_t& now) {
+    MazeBoardView v(g.boardIndex());
+    float gx = 0, gy = 0;
+    for (int r = 0; r < MAZE_ROWS; r++)
+        for (int c = 0; c < MAZE_COLS; c++)
+            if (v.board().rows[r][c] == 'G') { gx = c + 0.5f; gy = r + 0.5f; }
+    KVec3 rd = readingFor(1.5f, 0);
+    for (int i = 0; i < 100; i++) { now += 5; simFakeMillis() = now; g.update(rd.x, rd.y, rd.z, now); } // tilt: the clock starts
+    g.placeBall(gx, gy);
+    now += 5; simFakeMillis() = now;
+    g.update(rd.x, rd.y, rd.z, now);
+}
+static int progressTest(bool gold) {
+    Preferences p;
+    p.begin("kubi_settings", false);
+    int cur = 0, solved = 0, top = 0;
+    MazeGame g;
+    g.setViewFace(VIEW_FACE);
+    uint32_t now = 1000;
+    if (!gold) {
+        for (int i = 0; i < 50; i++) {
+            char key[8];
+            snprintf(key, sizeof key, "mzb%d", i);
+            p.putInt(key, 12345 + i * 1000);
+        }
+        p.putInt("mzCur", 24);
+        MazeGame::loadProgress();
+        MazeGame::readProgress(cur, solved, top);
+        expect(solved == 50 && top == 50, "all fifty old best times counted");
+        expect(cur == 50, "moves on from board 25 to 51, the first new one");
+        g.loadBoard(0);
+        expect(g.bestMs() == 12300, "board 1 keeps its time");
+        g.loadBoard(49);
+        expect(g.bestMs() == 61300, "board 50 keeps its time");
+        expect(p.getInt("mzb0", 0) == 0 && p.getInt("mzVer", 0) == 2, "old keys cleaned up");
+        MazeGame::setGold(true);
+        expect(!MazeGame::goldOn(), "no gold skin before it is earned");
+        g.loadBoard(50);
+        settle(g, now, 600);
+        winBoard(g, now);
+        MazeGame::readProgress(cur, solved, top);
+        expect(g.state() == MAZE_WON && solved == 51 && top == 51, "winning board 51 counts");
+        settle(g, now, 3200);
+        MazeGame::readProgress(cur, solved, top);
+        expect(g.boardIndex() == 51 && cur == 51, "then on to board 52");
+        g.resetProgress(true);
+        MazeGame::readProgress(cur, solved, top);
+        expect(cur == 0 && solved == 0 && top == 51, "a reset clears the times and keeps the trophies");
+    } else {
+        std::vector<uint16_t> t(100, 100);
+        for (int k = 0; k < 10; k++) {
+            char key[8];
+            snprintf(key, sizeof key, "mzt%d", k);
+            if (k == 9) t[99] = 0;
+            p.putBytes(key, t.data(), 200);
+        }
+        p.putInt("mzVer", 2); p.putInt("mzN", 1000); p.putInt("mzCur", 999); p.putInt("mzTop", 999);
+        MazeGame::loadProgress();
+        MazeGame::readProgress(cur, solved, top);
+        expect(MAZE_BOARD_COUNT == 1000, "there are 1,000 boards");
+        expect(cur == 999 && solved == 999 && !MazeGame::goldUnlocked(), "one to go: no gold yet");
+        g.begin();
+        settle(g, now, 600);
+        winBoard(g, now);
+        MazeGame::readProgress(cur, solved, top);
+        expect(solved == 1000 && MazeGame::goldUnlocked() && MazeGame::goldOn(), "board 1,000 unlocks the gold skin and puts it on");
+        settle(g, now, 5000);
+        expect(g.state() == MAZE_WON, "the trophy stays up longer than a normal win");
+        settle(g, now, 3000);
+        expect(g.boardIndex() == 0, "then back to board 1, in gold");
+        MazeGame::setGold(false);
+        expect(!MazeGame::goldOn(), "the gold skin can be switched off");
+        g.resetProgress(true);
+        expect(MazeGame::goldUnlocked(), "a reset keeps the gold skin");
+    }
+    return progressFailures ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 2 && !strcmp(argv[1], "--progress")) return progressTest(false);
+    if (argc == 2 && !strcmp(argv[1], "--progress-gold")) return progressTest(true);
     if (argc == 3 && !strcmp(argv[1], "--show")) {
         int n = atoi(argv[2]);
         if (n >= 1 && n <= MAZE_BOARD_COUNT) showBoard(n - 1);
@@ -368,7 +461,8 @@ int main(int argc, char** argv) {
         simFakeMillis() = 1000;
         const float speeds[3] = { 1.6f, 2.0f, 2.5f };
         for (int i = 0; i < MAZE_BOARD_COUNT; i++) {
-            const MazeBoard& b = MAZE_BOARDS[i];
+            MazeBoardView view(i);
+    const MazeBoard& b = view.board();
             Cell s = { 1, 1 }, gl = { 1, 1 };
             for (int r = 0; r < MAZE_ROWS; r++)
                 for (int c = 0; c < MAZE_COLS; c++) {
@@ -396,12 +490,17 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    // --part K N: only every Nth board from the Kth, to share the work out
+    int part = 0, parts = 1, checked = 0;
+    if (argc == 4 && !strcmp(argv[1], "--part")) { part = atoi(argv[2]); parts = atoi(argv[3]); }
     simFakeMillis() = 1000;
     bool mapOk = mappingTest();
     int failed = 0;
     printf("\n  # name                 valid bfs holes dead tight | autopilot         | shaky\n");
-    for (int i = 0; i < MAZE_BOARD_COUNT; i++) {
-        const MazeBoard& b = MAZE_BOARDS[i];
+    for (int i = part; i < MAZE_BOARD_COUNT; i += parts) {
+        checked++;
+        MazeBoardView view(i);
+    const MazeBoard& b = view.board();
         bool rowsOk = true;
         int sCount = 0, gCount = 0, holes = 0;
         Cell s = { 1, 1 }, gl = { 1, 1 };
@@ -441,7 +540,7 @@ int main(int argc, char** argv) {
         printf("%3d %-20s  yes %4d %5d %4d %5d | %-17s | %-16s %s\n", i + 1, b.name, (int)bfs.size() - 1, holes,
                deadEnds(b), tight, apTxt, shTxt, pass ? "PASS" : "FAIL");
     }
-    printf("\n%s: %d of %d boards pass%s\n", (failed == 0 && mapOk) ? "PASS" : "FAIL", MAZE_BOARD_COUNT - failed,
-           MAZE_BOARD_COUNT, mapOk ? "" : " (steering mapping test FAILED)");
+    printf("\n%s: %d of %d boards pass%s\n", (failed == 0 && mapOk) ? "PASS" : "FAIL", checked - failed,
+           checked, mapOk ? "" : " (steering mapping test FAILED)");
     return (failed == 0 && mapOk) ? 0 : 1;
 }

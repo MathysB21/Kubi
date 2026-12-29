@@ -106,6 +106,29 @@ public:
         return sizeof(bool);
     }
 
+    // Blobs are kept as hex so kubi_sim_prefs.txt stays one line per key
+    size_t putBytes(const char* key, const void* value, size_t len) {
+        if (!key) return 0;
+        _ensureLoaded();
+        std::string hex;
+        const unsigned char* p = (const unsigned char*)value;
+        for (size_t i = 0; i < len; i++) { hex += "0123456789abcdef"[p[i] >> 4]; hex += "0123456789abcdef"[p[i] & 15]; }
+        _storage[_currentNamespace][key] = hex;
+        _save();
+        return len;
+    }
+
+    size_t getBytes(const char* key, void* buf, size_t maxLen) {
+        if (!key) return 0;
+        _ensureLoaded();
+        auto& ns = _storage[_currentNamespace];
+        auto it = ns.find(key);
+        if (it == ns.end() || it->second.size() / 2 > maxLen) return 0;
+        size_t n = it->second.size() / 2;
+        for (size_t i = 0; i < n; i++) ((unsigned char*)buf)[i] = (unsigned char)std::stoi(it->second.substr(i * 2, 2), nullptr, 16);
+        return n;
+    }
+
     bool remove(const char* key) {
         if (!key) return false;
         _ensureLoaded();

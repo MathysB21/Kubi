@@ -1,5 +1,6 @@
 #include "MazeGame.h"
 #include "FaceMap.h"
+#include "MazeThemes.h"
 #include "AudioManager.h"
 #include <Preferences.h>
 #include <string.h>
@@ -7,19 +8,10 @@
 
 MazeGame maze;
 
-// Pixel-art palette: warm wood walls like the cube's chassis, dark floor
-static const uint16_t COL_FLOOR       = 0x0861;  // near-black blue
-static const uint16_t COL_WALL        = 0x8AC5;  // wood   #8B5A2B
-static const uint16_t COL_WALL_LIGHT  = 0xC408;  // bevel  #C08040
-static const uint16_t COL_WALL_SHADOW = 0x59C3;  // shadow #5A3A1A
+// The board's colours are its theme's (MazeThemes.h); these never change
 static const uint16_t COL_HOLE        = 0x0000;
-static const uint16_t COL_HOLE_RIM    = 0x6B4D;  // light rim: holes must read on the dark floor
-static const uint16_t COL_GOAL_A      = 0xFEA0;  // gold
-static const uint16_t COL_GOAL_B      = 0x8400;
-static const uint16_t COL_BALL        = 0xE71C;  // soft white
-static const uint16_t COL_BALL_SHADE  = 0x9CD3;
 static const uint16_t COL_HUD         = 0x7BEF;
-static const uint16_t COL_HUD_TIME    = 0xFEA0;
+static const uint16_t COL_GOLD        = 0xFEA0;
 
 static const int   HUD_H = 16;
 static const float BALL_RADIUS = 0.32f;  // cell units
@@ -41,14 +33,41 @@ static const float    HOLE_CAPTURE = 0.30f;  // centre this close to a hole cent
 static const float    GOAL_CAPTURE = 0.40f;
 static const uint32_t FALL_MS      = 500;    // shrink animation, then back to S
 static const uint32_t WON_MS       = 3000;   // time/best banner before the next board
+static const uint32_t TROPHY_MS    = 7000;   // a trophy deserves a longer look
 static const uint32_t MAX_TIME_MS  = 999900; // HUD shows at most 999.9 s
+
+// --- Best times ---
+// Tenths of a second per board, 0 = not solved. In NVS as one blob per hundred
+// boards: a new best rewrites 200 bytes, and 1,000 boards fit the 20 KB
+// partition, which a key per board (mzb<n>, before 2026-12-29) would not.
+static const int MAZE_MAX_BOARDS = 1000;
+static const int TIMES_PER_KEY   = 100;
+static uint16_t s_times[MAZE_MAX_BOARDS];
+static bool s_loaded = false;
+static volatile int  s_current = 0, s_solved = 0, s_top = 0; // read by the web task
+static volatile bool s_gold = false;
+
+static int boardCount() { return MAZE_BOARD_COUNT < MAZE_MAX_BOARDS ? MAZE_BOARD_COUNT : MAZE_MAX_BOARDS; }
+
+static void saveTimes(Preferences& prefs, int board) {
+    char key[8];
+    int k = board / TIMES_PER_KEY;
+    snprintf(key, sizeof(key), "mzt%d", k);
+    prefs.putBytes(key, &s_times[k * TIMES_PER_KEY], TIMES_PER_KEY * sizeof(uint16_t));
+}
+
+static void countSolved() {
+    int n = 0;
+    for (int i = 0; i < boardCount(); i++) if (s_times[i]) n++;
+    s_solved = n;
+}
 
 MazeGame::MazeGame()
     : _board(0), _viewFace(3), _transposed(false), _startX(1.5f), _startY(1.5f), _bx(1.5f), _by(1.5f),
       _vx(0), _vy(0), _fx(0), _fy(0), _fz(0),
       _haveFilter(false), _armed(false), _armX(0), _armY(0), _armZ(0), _armSince(0),
       _lastUpdateMs(0), _stepAccum(0), _lastInputMs(0),
-      _state(MAZE_READY), _stateSince(0), _runStart(0), _finishMs(0), _best(0), _newBest(false), _ballScale(1.0f),
+      _state(MAZE_READY), _stateSince(0), _runStart(0), _finishMs(0), _best(0), _newBest(false), _trophy(-1), _drawnGold(false), _ballScale(1.0f),
       _cell(16), _ox(0), _oy(HUD_H), _drawnBallX(-1), _drawnBallY(-1), _drawnBallR(0),
       _drawnTenths(-1), _drawnState(MAZE_READY), _needFull(true) {
     memset(_cells, '#', sizeof(_cells));
@@ -62,12 +81,71 @@ void MazeGame::setViewFace(int face) {
     _transposed = transposed;
 }
 
-void MazeGame::begin() {
+void MazeGame::loadProgress() {
+    if (s_loaded) return;
+    s_loaded = true;
+    char key[8];
     Preferences prefs;
-    prefs.begin("kubi_settings", true);
-    int saved = prefs.getInt("mzCur", 0);
+    prefs.begin("kubi_settings", false);
+    for (int k = 0; k * TIMES_PER_KEY < boardCount(); k++) {
+        snprintf(key, sizeof(key), "mzt%d", k);
+        prefs.getBytes(key, &s_times[k * TIMES_PER_KEY], TIMES_PER_KEY * sizeof(uint16_t));
+    }
+    // Once: the old keys, "mzb<n>" in milliseconds for the first fifty boards.
+    // They are only removed after the new blob reads back right.
+    if (prefs.getInt("mzVer", 1) < 2) {
+        const int OLD_BOARDS = 50;
+        for (int i = 0; i < OLD_BOARDS && i < boardCount(); i++) {
+            snprintf(key, sizeof(key), "mzb%d", i);
+            int ms = prefs.getInt(key, 0);
+            if (ms > 0 && s_times[i] == 0) s_times[i] = ms < 100 ? 1 : (uint16_t)((ms > (int)MAX_TIME_MS ? (int)MAX_TIME_MS : ms) / 100);
+        }
+        saveTimes(prefs, 0);
+        uint16_t check[TIMES_PER_KEY] = {};
+        prefs.getBytes("mzt0", check, sizeof(check));
+        if (memcmp(check, s_times, sizeof(check)) == 0) {
+            for (int i = 0; i < OLD_BOARDS; i++) {
+                snprintf(key, sizeof(key), "mzb%d", i);
+                if (prefs.getInt(key, 0) != 0) prefs.remove(key);
+            }
+            prefs.putInt("mzVer", 2);
+        }
+    }
+    countSolved();
+    s_current = prefs.getInt("mzCur", 0);
+    // New boards since last time: on to the first one without a best time
+    if (prefs.getInt("mzN", 50) != boardCount()) {
+        for (int i = 0; i < boardCount(); i++) {
+            if (s_times[i] == 0) { s_current = i; prefs.putInt("mzCur", i); break; }
+        }
+        prefs.putInt("mzN", boardCount());
+    }
+    if (s_current < 0 || s_current >= boardCount()) s_current = 0;
+    s_top = prefs.getInt("mzTop", 0);
+    if (s_solved > s_top) { s_top = s_solved; prefs.putInt("mzTop", s_top); }
+    s_gold = goldUnlocked() && prefs.getBool("goldSkin", false);
     prefs.end();
-    loadBoard(saved);
+}
+
+bool MazeGame::goldUnlocked() { return s_top >= MAZE_TROPHIES[MAZE_TROPHY_COUNT - 1].boards; }
+bool MazeGame::goldOn() { return s_gold; }
+void MazeGame::setGold(bool on) {
+    on = on && goldUnlocked();
+    s_gold = on;
+    Preferences prefs;
+    prefs.begin("kubi_settings", false);
+    prefs.putBool("goldSkin", on);
+    prefs.end();
+}
+
+const MazeTheme& MazeGame::theme() const {
+    if (s_gold || _board == MAZE_TROPHIES[MAZE_TROPHY_COUNT - 1].boards - 1) return MAZE_GOLD;
+    return MAZE_THEMES[(_board / MAZE_THEME_BOARDS) % MAZE_THEME_COUNT];
+}
+
+void MazeGame::begin() {
+    loadProgress();
+    loadBoard(s_current);
     // Just tipped onto its back: wait until it is put down before rolling.
     // (The next board after a win does not wait; the player is mid-game.)
     _armed = false;
@@ -75,15 +153,17 @@ void MazeGame::begin() {
 }
 
 void MazeGame::loadBoard(int index) {
+    loadProgress();
     // Skip invalid boards rather than trap the ball in one
-    for (int tries = 0; tries < MAZE_BOARD_COUNT; tries++) {
-        int i = ((index + tries) % MAZE_BOARD_COUNT + MAZE_BOARD_COUNT) % MAZE_BOARD_COUNT;
-        if (mazeBoardValid(MAZE_BOARDS[i])) {
+    for (int tries = 0; tries < boardCount(); tries++) {
+        int i = ((index + tries) % boardCount() + boardCount()) % boardCount();
+        if (mazeBoardValid(MazeBoardView(i).board())) {
             _board = i;
             break;
         }
     }
-    const MazeBoard& b = MAZE_BOARDS[_board];
+    MazeBoardView view(_board);
+    const MazeBoard& b = view.board();
     for (int r = 0; r < MAZE_ROWS; r++) {
         memcpy(_cells[r], b.rows[r], MAZE_COLS);
         for (int c = 0; c < MAZE_COLS; c++) {
@@ -103,44 +183,37 @@ void MazeGame::loadBoard(int index) {
     _runStart = 0;
     _finishMs = 0;
     _newBest = false;
+    _trophy = -1;
     _needFull = true;
 
     // Best time for this board, and remember where we are
-    char key[8];
-    snprintf(key, sizeof(key), "mzb%d", _board);
-    Preferences prefs;
-    prefs.begin("kubi_settings", false);
-    _best = (uint32_t)prefs.getInt(key, 0);
-    prefs.putInt("mzCur", _board);
-    prefs.end();
+    _best = s_times[_board] * 100UL;
+    if (s_current != _board) {
+        s_current = _board;
+        Preferences prefs;
+        prefs.begin("kubi_settings", false);
+        prefs.putInt("mzCur", _board);
+        prefs.end();
+    }
 }
 
 void MazeGame::resetProgress(bool mazeUp) {
+    loadProgress();
+    memset(s_times, 0, sizeof(s_times));
     Preferences prefs;
     prefs.begin("kubi_settings", false);
-    char key[8];
-    for (int i = 0; i < MAZE_BOARD_COUNT; i++) {
-        snprintf(key, sizeof(key), "mzb%d", i);
-        if (prefs.getInt(key, 0) != 0) prefs.remove(key);
-    }
+    for (int i = 0; i < boardCount(); i += TIMES_PER_KEY) saveTimes(prefs, i);
     prefs.putInt("mzCur", 0);
     prefs.end();
-    if (mazeUp) loadBoard(0);   // re-reads mzb0 (now gone) and keeps mzCur 0
+    s_current = s_solved = 0;
+    if (mazeUp) loadBoard(0);
     else { _board = 0; _best = 0; }
 }
 
-void MazeGame::readProgress(int& current, int& solved) {
-    Preferences prefs;
-    prefs.begin("kubi_settings", true);
-    current = prefs.getInt("mzCur", 0);
-    solved = 0;
-    char key[8];
-    for (int i = 0; i < MAZE_BOARD_COUNT; i++) {
-        snprintf(key, sizeof(key), "mzb%d", i);
-        if (prefs.getInt(key, 0) > 0) solved++;
-    }
-    prefs.end();
-    if (current < 0 || current >= MAZE_BOARD_COUNT) current = 0;
+void MazeGame::readProgress(int& current, int& solved, int& top) {
+    current = s_current;
+    solved = s_solved;
+    top = s_top;
 }
 
 uint32_t MazeGame::elapsedMs(uint32_t nowMs) const {
@@ -187,7 +260,7 @@ void MazeGame::update(float ax, float ay, float az, uint32_t nowMs) {
         return;
     }
     if (_state == MAZE_WON) {
-        if (nowMs - _stateSince >= WON_MS) {
+        if (nowMs - _stateSince >= (_trophy >= 0 ? TROPHY_MS : WON_MS)) {
             loadBoard(_board + 1);
             _lastInputMs = nowMs; // still playing: keep the face lock through the board change
         }
@@ -266,14 +339,26 @@ void MazeGame::checkCells(uint32_t nowMs) {
         _vx = _vy = 0;
         _finishMs = (_state == MAZE_READY) ? 0 : nowMs - _runStart;
         if (_finishMs > MAX_TIME_MS) _finishMs = MAX_TIME_MS;
-        _newBest = (_best == 0 || _finishMs < _best);
+        uint16_t tenths = _finishMs < 100 ? 1 : (uint16_t)(_finishMs / 100);
+        _newBest = (s_times[_board] == 0 || tenths < s_times[_board]);
+        _trophy = -1;
         if (_newBest) {
-            _best = _finishMs;
-            char key[8];
-            snprintf(key, sizeof(key), "mzb%d", _board);
+            s_times[_board] = tenths;
+            _best = tenths * 100UL;
             Preferences prefs;
             prefs.begin("kubi_settings", false);
-            prefs.putInt(key, (int)_best);
+            saveTimes(prefs, _board);
+            countSolved();
+            if (s_solved > s_top) {
+                s_top = s_solved;
+                prefs.putInt("mzTop", s_top);
+                for (int i = 0; i < MAZE_TROPHY_COUNT; i++)
+                    if (s_top == MAZE_TROPHIES[i].boards) _trophy = i;
+                if (_trophy == MAZE_TROPHY_COUNT - 1) { // every board: gold from here on
+                    s_gold = true;
+                    prefs.putBool("goldSkin", true);
+                }
+            }
             prefs.end();
         }
         setState(MAZE_WON, nowMs);
@@ -346,17 +431,18 @@ void MazeGame::drawCell(TFT_eSPI& tft, int c, int r) {
     int x = _ox + (_transposed ? r : c) * _cell;
     int y = _oy + (_transposed ? c : r) * _cell;
     int s = _cell;
+    const MazeTheme& th = theme();
     switch (cellAt(c, r)) {
         case '#':
-            tft.fillRect(x, y, s, s, COL_WALL);
-            tft.drawFastHLine(x, y, s, COL_WALL_LIGHT);
-            tft.drawFastVLine(x, y, s, COL_WALL_LIGHT);
-            tft.drawFastHLine(x, y + s - 1, s, COL_WALL_SHADOW);
-            tft.drawFastVLine(x + s - 1, y, s, COL_WALL_SHADOW);
+            tft.fillRect(x, y, s, s, th.wall);
+            tft.drawFastHLine(x, y, s, th.light);
+            tft.drawFastVLine(x, y, s, th.light);
+            tft.drawFastHLine(x, y + s - 1, s, th.shadow);
+            tft.drawFastVLine(x + s - 1, y, s, th.shadow);
             break;
         case 'O':
-            tft.fillRect(x, y, s, s, COL_FLOOR);
-            tft.fillCircle(x + s / 2, y + s / 2, s * 2 / 5, COL_HOLE_RIM);
+            tft.fillRect(x, y, s, s, th.floor);
+            tft.fillCircle(x + s / 2, y + s / 2, s * 2 / 5, th.rim);
             tft.fillCircle(x + s / 2, y + s / 2, s * 2 / 5 - 1, COL_HOLE);
             break;
         case 'G': {
@@ -364,19 +450,19 @@ void MazeGame::drawCell(TFT_eSPI& tft, int c, int r) {
             int q = s / 4;
             for (int j = 0; j < 4; j++)
                 for (int i = 0; i < 4; i++)
-                    tft.fillRect(x + i * q, y + j * q, q, q, ((i + j) & 1) ? COL_GOAL_B : COL_GOAL_A);
+                    tft.fillRect(x + i * q, y + j * q, q, q, ((i + j) & 1) ? th.goalB : th.goalA);
             break;
         }
         default:
-            tft.fillRect(x, y, s, s, COL_FLOOR);
+            tft.fillRect(x, y, s, s, th.floor);
             break;
     }
 }
 
 void MazeGame::drawBall(TFT_eSPI& tft, int px, int py, int r) {
     if (r <= 0) return;
-    tft.fillCircle(px, py, r, COL_BALL_SHADE);
-    if (r > 1) tft.fillCircle(px - 1, py - 1, r - 1, COL_BALL);
+    tft.fillCircle(px, py, r, theme().ballShade);
+    if (r > 1) tft.fillCircle(px - 1, py - 1, r - 1, theme().ball);
     if (r > 2) tft.drawPixel(px - r / 2, py - r / 2, TFT_WHITE);
 }
 
@@ -400,8 +486,8 @@ void MazeGame::drawHud(TFT_eSPI& tft, bool full, uint32_t nowMs) {
     // time next to "tilt to start"
     if (full) {
         char buf[40];
-        if (_transposed) snprintf(buf, sizeof(buf), "%d/%d", _board + 1, MAZE_BOARD_COUNT);
-        else snprintf(buf, sizeof(buf), "%d/%d  %s", _board + 1, MAZE_BOARD_COUNT, MAZE_BOARDS[_board].name);
+        if (_transposed) snprintf(buf, sizeof(buf), "%d/%d", _board + 1, boardCount());
+        else snprintf(buf, sizeof(buf), "%d  %s", _board + 1, MazeBoardView(_board).board().name);
         tft.setTextDatum(ML_DATUM);
         tft.setTextColor(COL_HUD, TFT_BLACK);
         tft.drawString(buf, _ox + 2, HUD_H / 2, 1);
@@ -422,7 +508,7 @@ void MazeGame::drawHud(TFT_eSPI& tft, bool full, uint32_t nowMs) {
     else snprintf(right, sizeof(right), "%d.%ds   %s", tenths / 10, tenths % 10, best);
 
     tft.setTextDatum(MR_DATUM);
-    tft.setTextColor(_state == MAZE_READY ? COL_HUD : COL_HUD_TIME, TFT_BLACK);
+    tft.setTextColor(_state == MAZE_READY ? COL_HUD : theme().accent, TFT_BLACK);
     tft.setTextPadding(w / 2);
     tft.drawString(right, w - _ox - 2, HUD_H / 2, 1);
     tft.setTextPadding(0);
@@ -431,24 +517,49 @@ void MazeGame::drawHud(TFT_eSPI& tft, bool full, uint32_t nowMs) {
 void MazeGame::drawWinBanner(TFT_eSPI& tft) {
     int cx = tft.width() / 2;
     int cy = _oy + (_cell * screenRows()) / 2;
+    if (_trophy >= 0) {
+        // A cup, the trophy's name, and what it was for
+        bool last = _trophy == MAZE_TROPHY_COUNT - 1;
+        tft.fillRoundRect(cx - 104, cy - 74, 208, 148, 12, TFT_BLACK);
+        tft.drawRoundRect(cx - 104, cy - 74, 208, 148, 12, COL_GOLD);
+        tft.drawRoundRect(cx - 102, cy - 72, 204, 144, 10, COL_GOLD);
+        tft.drawCircle(cx - 19, cy - 48, 9, COL_GOLD);
+        tft.drawCircle(cx + 19, cy - 48, 9, COL_GOLD);
+        tft.fillRect(cx - 18, cy - 62, 36, 20, COL_GOLD);
+        tft.fillCircle(cx, cy - 42, 18, COL_GOLD);
+        tft.fillRect(cx - 4, cy - 26, 8, 14, COL_GOLD);
+        tft.fillRect(cx - 16, cy - 14, 32, 5, COL_GOLD);
+        char line[40];
+        tft.setTextDatum(MC_DATUM);
+        tft.setTextColor(TFT_WHITE, TFT_BLACK);
+        tft.drawString(last ? "YOU DID IT!" : "TROPHY!", cx, cy + 12, 4);
+        tft.setTextColor(COL_GOLD, TFT_BLACK);
+        tft.drawString(MAZE_TROPHIES[_trophy].name, cx, cy + 38, 2);
+        tft.setTextColor(COL_HUD, TFT_BLACK);
+        snprintf(line, sizeof(line), last ? "You beat all %d boards" : "%d boards solved", MAZE_TROPHIES[_trophy].boards);
+        tft.drawString(line, cx, cy + 58, 1);
+        return;
+    }
     tft.fillRoundRect(cx - 90, cy - 36, 180, 72, 10, TFT_BLACK);
-    tft.drawRoundRect(cx - 90, cy - 36, 180, 72, 10, COL_GOAL_A);
+    tft.drawRoundRect(cx - 90, cy - 36, 180, 72, 10, COL_GOLD);
     char buf[24];
     snprintf(buf, sizeof(buf), "%lu.%lus", (unsigned long)(_finishMs / 1000), (unsigned long)((_finishMs / 100) % 10));
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     tft.drawString(buf, cx, cy - 10, 4);
-    tft.setTextColor(_newBest ? COL_GOAL_A : COL_HUD, TFT_BLACK);
+    tft.setTextColor(_newBest ? COL_GOLD : COL_HUD, TFT_BLACK);
     tft.drawString(_newBest ? "NEW BEST!" : "Nice!", cx, cy + 20, 2);
 }
 
 void MazeGame::draw(TFT_eSPI& tft, bool full, uint32_t nowMs) {
+    if (_drawnGold != s_gold) _needFull = true;   // skin switched in the app
     if (_needFull && !full) {
         tft.fillScreen(TFT_BLACK);  // new board: not steady state
         full = true;
     }
     if (full) {
         _needFull = false;
+        _drawnGold = s_gold;
         layout(tft);
         for (int r = 0; r < MAZE_ROWS; r++)
             for (int c = 0; c < MAZE_COLS; c++)

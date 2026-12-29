@@ -35,6 +35,7 @@ import {
   Image,
   Power,
   Gamepad2,
+  Trophy,
 } from "lucide-react";
 import { Accordion } from "./components/Accordion";
 import {
@@ -49,6 +50,7 @@ import { useEffect, useState } from "react";
 import { SpinningCube } from "./components/SpinningCube";
 import { CreatorPanel } from "./components/CreatorPanel";
 import { useSliderDraft } from "./lib/useSliderDraft";
+import { TROPHIES } from "./lib/trophies";
 import { Link } from "react-router";
 
 // Detailed Pomodoro state
@@ -100,6 +102,9 @@ interface KubiState {
   mazeBoard?: number; // 1-based board he is on
   mazeCount?: number;
   mazeSolved?: number; // boards with a best time
+  mazeTop?: number; // most boards ever solved: trophies go by this, a reset keeps it
+  goldUnlocked?: boolean;
+  goldSkin?: boolean;
   pomodoro: PomodoroState;
   [key: string]: any;
 }
@@ -409,6 +414,16 @@ function KubiDashboard() {
     },
     onError: () => toast.error("Kubi did not accept the reset"),
   });
+
+  // Maze trophies, and the gold skin that comes with the last one. It dresses
+  // the whole app through [data-skin="gold"] in index.css.
+  const mazeTop = data.mazeTop ?? data.mazeSolved ?? 0;
+  const nextTrophy = TROPHIES.find((t) => mazeTop < t.boards);
+  const goldSkin = !!data.goldSkin;
+  useEffect(() => {
+    if (goldSkin) document.documentElement.dataset.skin = "gold";
+    else delete document.documentElement.dataset.skin;
+  }, [goldSkin]);
 
   const nightFaceMask = data.nightFaces ?? 1;
   const nightOn = data.nightOn ?? true;
@@ -852,8 +867,8 @@ function KubiDashboard() {
       bodyContent: (
         <div className="space-y-4 text-sm">
           <p className="text-xs text-zinc-500 leading-relaxed">
-            Lay Kubi on his back, screen to the sky, and tilt him to roll the ball to the gold square. Each finished
-            board unlocks the next.
+            Lay Kubi on his back, screen to the sky, and tilt him to roll the ball to the checkered square. Each finished
+            board unlocks the next, and every hundred boards the maze changes its colours.
           </p>
           <div className="grid grid-cols-2 gap-3">
             <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800/50">
@@ -867,6 +882,48 @@ function KubiDashboard() {
               <span className="font-mono text-zinc-200">{data.mazeSolved ?? 0}</span>
             </div>
           </div>
+
+          <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800/50 space-y-3">
+            <div className="flex justify-between items-baseline">
+              <span className="text-zinc-500 text-xs">TROPHIES</span>
+              <span className="text-xs text-zinc-500">
+                {nextTrophy
+                  ? `${nextTrophy.boards - mazeTop} more for ${nextTrophy.name}`
+                  : "You beat Kubi. All of him."}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {TROPHIES.map((t) => {
+                const won = mazeTop >= t.boards;
+                return (
+                  <div
+                    key={t.boards}
+                    className={`p-2 rounded-xl border text-center ${won ? "border-zinc-700 bg-zinc-900" : "border-zinc-800/50"}`}
+                  >
+                    <Trophy
+                      size={20}
+                      className="mx-auto mb-1"
+                      style={{ color: won ? t.color : "#3f3f46" }}
+                      aria-hidden
+                    />
+                    <p className={`text-[11px] leading-tight ${won ? "text-zinc-200" : "text-zinc-500"}`}>{t.name}</p>
+                    <p className="text-[10px] text-zinc-500 mt-0.5">
+                      {won ? "Won" : `${t.boards.toLocaleString("en")} boards`}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+            {data.goldUnlocked && (
+              <button
+                onClick={() => mutation.mutate({ goldSkin: !data.goldSkin })}
+                aria-pressed={!!data.goldSkin}
+                className="w-full py-2.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 transition-colors cursor-pointer"
+              >
+                {data.goldSkin ? "Gold skin is on. Switch it off" : "Put the gold skin on"}
+              </button>
+            )}
+          </div>
           {!mazeResetArmed ? (
             <button
               onClick={() => setMazeResetArmed(true)}
@@ -877,7 +934,7 @@ function KubiDashboard() {
           ) : (
             <div className="space-y-3 p-4 rounded-2xl bg-amber-500/5 border border-amber-500/30">
               <p className="text-xs text-amber-100/80 leading-relaxed">
-                Back to board 1, and every best time is forgotten. Your settings stay as they are.
+                Back to board 1, and every best time is forgotten. Your trophies and settings stay as they are.
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -1246,7 +1303,7 @@ function KubiDashboard() {
                   : data.mode === 3
                   ? "Tap Kubi for the next colour."
                   : data.mode === MAZE_MODE.id
-                  ? "Tilt to roll the ball to the gold flag. Stand him up and hold 2 s to leave."
+                  ? "Tilt to roll the ball to the checkered square. Stand him up and hold 2 s to leave."
                   : activeFace.desc}
               </p>
               {data.mode === 0 && (

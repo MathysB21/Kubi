@@ -243,10 +243,16 @@ function Manual() {
             goes. Just like the real thing.
           </p>
           <p>
-            Get the ball to the gold checkered square without falling in any of the holes. A hole sends you back to the
+            Get the ball to the checkered square without falling in any of the holes. A hole sends you back to the
             start, and the clock keeps running. <Aside>Brutal, I know.</Aside> Finish and I'll show your time and your
-            best, then load the next maze. There are fifty, and they get mean.
+            best, then load the next maze.
           </p>
+          <p>
+            There are <strong>one thousand</strong> of them, and they get mean. I change my colours every hundred boards,
+            and there are trophies to win along the way. Board 1,000 is the last one. Nobody has ever been there, and I
+            hear it's shiny.
+          </p>
+          <Axel>One thousand. I'm going to need a holiday.</Axel>
           <p>
             The maze faces whoever tipped me back, so it always reads the right way round for you. While you're playing
             I won't switch faces at the slightest wobble: stand me up and hold me there for 2 seconds to leave. If you
@@ -387,8 +393,9 @@ function Manual() {
 
           <h2>Maze</h2>
           <p>
-            Which board you're on and how many you've got a best time for. "Reset maze progress" sends you back to
-            board 1 and forgets every best time, in case someone else wants a go from the start.
+            Which board you're on, how many you've got a best time for, and your trophy cabinet. "Reset maze progress"
+            sends you back to board 1 and forgets every best time, in case someone else wants a go from the start. Your
+            trophies stay. You earned those.
           </p>
 
           <h2>Sound</h2>
@@ -453,7 +460,7 @@ function Manual() {
             Money spent:{" "}
             <Bleep title="*priceless*">Priceless</Bleep>
           </p>
-          <p>Maze boards: 50, every one proven solvable by a robot before you got them</p>
+          <p>Maze boards: 1,000, every one finished by a robot before you got them</p>
           <p>Amount of effort: Worth every second</p>
         </section>
 

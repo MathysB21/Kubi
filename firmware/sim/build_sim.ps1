@@ -47,6 +47,7 @@ $srcFiles = @(
     "$firmwareDir\src\AmbientFace.cpp",
     "$firmwareDir\src\MazeGame.cpp",
     "$firmwareDir\src\MazeBoards.cpp",
+    "$firmwareDir\src\MazePack.cpp",
     "$scriptDir\src\TFT_eSPI_Mock.cpp",
     "$scriptDir\src\sim_main.cpp"
 )

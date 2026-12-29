@@ -1,4 +1,5 @@
 #include "MazeBoards.h"
+#include "MazePack.h"
 #include <string.h>
 
 // Fifty hand-drawn boards, easiest first (11-50 ramp up again after the first
@@ -857,7 +858,40 @@ const MazeBoard MAZE_BOARDS[] = {
         "####################",
     } },
 };
-const int MAZE_BOARD_COUNT = sizeof(MAZE_BOARDS) / sizeof(MAZE_BOARDS[0]);
+const int MAZE_DRAWN_COUNT = sizeof(MAZE_BOARDS) / sizeof(MAZE_BOARDS[0]);
+const int MAZE_BOARD_COUNT = sizeof(MAZE_BOARDS) / sizeof(MAZE_BOARDS[0]) + MAZE_PACK_COUNT;
+
+// Packed board: the 18 x 12 cells inside the outer wall, row by row, five to a
+// byte in base 3 (0 floor, 1 wall, 2 hole), first cell lowest; then the cell
+// numbers of S and G. 46 bytes against 300 for the ASCII. Names follow each
+// other in MAZE_PACK_NAMES, one '\0' after each.
+MazeBoardView::MazeBoardView(int i) {
+    if (i < MAZE_DRAWN_COUNT) {
+        _b = MAZE_BOARDS[i < 0 ? 0 : i];
+        return;
+    }
+    i -= MAZE_DRAWN_COUNT;
+    memset(_text, '#', sizeof(_text));
+    const uint8_t* p = MAZE_PACK[i];
+    const int inner = MAZE_COLS - 2;
+    const int cells = inner * (MAZE_ROWS - 2);
+    uint8_t v = 0;
+    for (int n = 0; n < cells; n++) {
+        if (n % 5 == 0) v = p[n / 5];
+        _text[1 + n / inner][1 + n % inner] = " #O"[v % 3];
+        v /= 3;
+    }
+    const uint8_t s = p[MAZE_PACK_BYTES - 2], g = p[MAZE_PACK_BYTES - 1];
+    if (s < cells) _text[1 + s / inner][1 + s % inner] = 'S';
+    if (g < cells) _text[1 + g / inner][1 + g % inner] = 'G';
+    for (int r = 0; r < MAZE_ROWS; r++) {
+        _text[r][MAZE_COLS] = 0;
+        _b.rows[r] = _text[r];
+    }
+    const char* name = MAZE_PACK_NAMES;
+    while (i-- > 0) name += strlen(name) + 1;
+    _b.name = name;
+}
 
 bool mazeBoardValid(const MazeBoard& b) {
     int starts = 0, goals = 0;

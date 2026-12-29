@@ -512,6 +512,7 @@ int main() {
     nightFaces   = prefs.getInt("nightFaces", NIGHT_DEFAULT_FACES);
     nightLevel   = prefs.getInt("nightLvl", NIGHT_DEFAULT_LEVEL);
     prefs.end();
+    MazeGame::loadProgress(); // mirrors main.cpp
 
     display.init();
     sensors.init();
@@ -592,11 +593,14 @@ int main() {
         doc["nightLevels"] = NIGHT_LEVEL_COUNT;
         doc["isNight"] = nightActive.load();
         doc["nightPreview"] = nightPreviewUntil.load() != 0;
-        int mazeCurrent = 0, mazeSolved = 0;
-        MazeGame::readProgress(mazeCurrent, mazeSolved);
+        int mazeCurrent = 0, mazeSolved = 0, mazeTop = 0;
+        MazeGame::readProgress(mazeCurrent, mazeSolved, mazeTop);
         doc["mazeBoard"] = mazeCurrent + 1;
         doc["mazeCount"] = MAZE_BOARD_COUNT;
         doc["mazeSolved"] = mazeSolved;
+        doc["mazeTop"] = mazeTop;                       // trophies go by this
+        doc["goldUnlocked"] = MazeGame::goldUnlocked();
+        doc["goldSkin"] = MazeGame::goldOn();
 
         std::string jsonStr;
         serializeJson(doc, jsonStr);
@@ -691,6 +695,8 @@ int main() {
             prefs.putInt("bday", birthdayMMDD);
             prefs.end();
         }
+
+        if (jsonObj["goldSkin"].is<bool>()) MazeGame::setGold(jsonObj["goldSkin"].as<bool>());
 
         if (jsonObj["sleepTimeoutMin"].is<int>()) {
             display.setSleepTimeoutMinutes(jsonObj["sleepTimeoutMin"].as<int>());
