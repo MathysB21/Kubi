@@ -23,7 +23,7 @@ Battery rules for the whole build:
 4. Solder TP4056 OUT+ to MT3608 IN+ and OUT- to IN- (~5 cm). Leave the MT3608 output unconnected.
 5. Insert both cells. The TP4056 may blink or stay dark without USB; that is fine.
 6. Set the MT3608 to 5 V. Clip the multimeter to MT3608 OUT+ / OUT- and keep it connected the whole time: never turn the trimmer without watching the reading. Turn the small brass trimmer half a turn at a time and watch which way the voltage moves (on the board in use, counter-clockwise raised it); if it climbs past 5.5 V, turn back at once. Stop at 5.0-5.1 V. Do not continue until it reads that. One MT3608 died during this step: turned without the meter attached, the output overshot, and afterwards it only passed the battery voltage through (~3.9 V at both trimmer end stops).
-7. Plug USB-C into the TP4056: red LED = charging, green = full. Unplug.
+7. Plug USB-C into the TP4056 with a USB-A to USB-C cable: red LED = charging, green = full. Unplug. (No LED with a USB-C to USB-C cable means the board lacks the CC resistors; it then only ever charges from a USB-A port.)
 8. Remove the cells. Solder a red ~10 cm wire to MT3608 OUT+ and a black one to OUT-. Label them "5V" and "GND".
 
 Check: cells in, MT3608 output reads 5.0-5.1 V, the SENSE wire reads about half the cell voltage to GND after R2 is added in stage 2 (right now it reads the cell voltage through R1, which is expected). Cells out again before stage 2.

@@ -14,6 +14,11 @@ is: it's Wilhelm's, and it works. Ordered roughly by how much each one matters.
   at the pin with USB in and charging finished, and add a series diode or a
   small transistor if it goes above 3.3 V. Then `BatteryMonitor` takes the
   state from the pins and the voltage only gives the percentage.
+- **A charging port that takes any cable.** The TP4056 board only charges from
+  a USB-A to USB-C cable; with USB-C on both ends it gets no power at all (no
+  red LED), and Kubi 1 ran flat at Wilhelm's because of it. Buy a board with a
+  5.1 kΩ resistor from each CC pin to ground, and test it with a C-to-C cable
+  before building it in.
 - **A power switch.** There is room for it in the OUT+ wire between the TP4056
   and the MT3608 (wiring guide). Without one the only "off" is the nap, and a
   cube in a box keeps draining.

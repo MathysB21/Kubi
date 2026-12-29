@@ -440,8 +440,10 @@ static void logNapWake(uint8_t reason, uint8_t axes) {
   p.end();
 }
 
-// First thing in setup(): during a nap, go back to sleep unless Kubi was moved
-static void checkNap() {
+// First thing in setup(): during a nap, go back to sleep unless Kubi was moved.
+// True when a nap just ended.
+static bool checkNap() {
+  bool wasNapping = napping;
   if (napping) {
     uint8_t reason = NAP_WAKE_OTHER, axes = 0;
     if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
@@ -457,6 +459,7 @@ static void checkNap() {
     logNapWake(reason, axes);
   }
   releaseNapPins();
+  return wasNapping;
 }
 
 static void enterNap() {
@@ -532,48 +535,112 @@ static bool reminderQuietHours() {
 // (2026-11-19). Now, once BatteryMonitor::empty() (draining, average under
 // BATTERY_EMPTY_V for a minute), Kubi says so and deep-sleeps. Picking him up
 // does not wake him; only charging does: every BATTERY_SLEEP_CHECK_S the
-// ESP32 reads the cell before anything else in setup() and boots only on a
-// clear rise since the last check (plugging in lifts the reading ~0.08 V,
-// then it climbs) or once the cell is back above BATTERY_WAKE_V. The first
-// check only records, because the cell recovers ~0.1 V when the load stops.
+// ESP32 reads the cell before anything else in setup() and BatterySleepGuard
+// (Battery.h) decides whether there is enough in it to start.
 // Asleep, the boost converter, amp and DevKit still draw a few mA, so this
 // buys many hours below 3.3 V rather than protecting the cells forever.
-RTC_DATA_ATTR static bool  batterySleeping = false;
-RTC_DATA_ATTR static float batterySleepLastV = 0;
+//
+// A flat Kubi also must not start at full power just because he was plugged in
+// (added 2026-12-29, after the gift came home flat): see BATTERY_START_V. So the
+// same sleep covers a power-on with flat cells (checkFlatStart), a start that
+// keeps dying, cells that stay critical while running, and a flat nap pickup.
+RTC_DATA_ATTR static bool batterySleeping = false;
+RTC_DATA_ATTR static BatterySleepGuard batteryGuard;
 #define BATTERY_SLEEP_CHECK_S 60
-#define BATTERY_WAKE_STEP_V   0.05f
-#define BATTERY_WAKE_V        3.75f
 static volatile bool batteryEmpty = false;
+static bool batteryStartForced = false; // started after gaveUpWaiting(): stay up
+static bool startMarked = false;        // NVS "startTry" is set for this start
 
-// First thing in setup(): asleep for the battery, stay asleep unless charging
+// A dim message for a few seconds: signs of life while too flat to start. Only
+// the backlight pin is released, the amp inputs stay held low.
+static void showFlatMessage(const char* text) {
+  rtc_gpio_hold_dis(GPIO_NUM_32);
+  rtc_gpio_deinit(GPIO_NUM_32);
+  display.init();
+  display.setBacklight(40);
+  display.drawBootScreen(text);
+  delay(3000);
+  display.powerDown();
+}
+
+[[noreturn]] static void batterySleepNow() {
+  batterySleeping = true;
+  holdPinsAndSleep(BATTERY_SLEEP_CHECK_S);
+}
+
+// First thing in setup(): asleep for the battery, stay asleep until charged
 static void checkBatterySleep() {
   if (!batterySleeping) return;
   if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
-    float v = readBatteryVolts();
-    bool rising = batterySleepLastV > 0 && v - batterySleepLastV >= BATTERY_WAKE_STEP_V;
-    if (!rising && v < BATTERY_WAKE_V) {
-      batterySleepLastV = v;
-      holdPinsAndSleep(BATTERY_SLEEP_CHECK_S);
+    if (!batteryGuard.readyToStart(readBatteryVolts())) {
+      if (batteryGuard.charging) showFlatMessage("Charging up - back soon!");
+      batterySleepNow();
     }
+    batteryStartForced = batteryGuard.gaveUpWaiting();
   }
-  batterySleeping = false; // charging, recharged, or reset: start up properly
+  batterySleeping = false; // charged enough, or reset: start up properly
+}
+
+static void setStartMark(bool on) {
+  Preferences p;
+  p.begin("kubi_settings", false);
+  p.putBool("startTry", on);
+  p.end();
+  startMarked = on;
+}
+
+// Power just came (back) on: with flat cells, charge first and start later.
+// The cells may only be joining the circuit now, and until they do the charger's
+// own 4.2 V shows, so a flat cell can look full here. The start mark catches
+// that: it is set before a start and cleared after a minute of running, so
+// finding it means the last start died.
+static void checkFlatStart() {
+  esp_reset_reason_t why = esp_reset_reason();
+  if (why != ESP_RST_POWERON && why != ESP_RST_BROWNOUT) return;
+  delay(1000); // let the reading settle
+  float v = readBatteryVolts();
+  if (v < BATTERY_PRESENT_V) return; // no cells: running from the ESP32's USB
+  Preferences p;
+  p.begin("kubi_settings", true);
+  bool lastDied = p.getBool("startTry", false);
+  p.end();
+  bool suspect = lastDied && (v < BATTERY_WAKE_V || v > 4.10f);
+  if (v >= BATTERY_START_V && !suspect) {
+    setStartMark(true);
+    return;
+  }
+  if (lastDied) setStartMark(false);
+  batteryGuard.begin(true);
+  showFlatMessage("Charging up - back soon!");
+  batterySleepNow();
+}
+
+// Picked up from a nap with nothing left: say so instead of starting
+static void checkFlatNapWake() {
+  float v = readBatteryVolts();
+  if (v < BATTERY_PRESENT_V || v >= BATTERY_EMPTY_V) return;
+  batteryGuard.begin(false);
+  showFlatMessage("Battery empty - charge me!");
+  batterySleepNow();
 }
 
 static bool reminderQuietHours();
 
 static void enterBatterySleep() {
+  // Too flat while charging, or just started so not sure: the charger is in
+  bool charging = battery.state() != BATTERY_DRAINING || !battery.sure();
   Serial.printf("[BATTERY] Empty (%.2f V): sleeping until charged\n", battery.voltage());
   display.requestWake();
-  display.drawBootScreen("Battery empty - charge me!");
-  if (!reminderQuietHours()) audio.playChime(CHIME_WAKE_PING);
+  display.drawBootScreen(charging ? "Charging up - back soon!" : "Battery empty - charge me!");
+  if (!charging && !reminderQuietHours()) audio.playChime(CHIME_WAKE_PING);
   vTaskDelay(pdMS_TO_TICKS(5000)); // long enough to read it
   display.powerDown();
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
-  batterySleeping = true;
-  batterySleepLastV = 0;
+  if (startMarked) setStartMark(false); // this start ended on purpose
+  batteryGuard.begin(charging);
   Serial.flush();
-  holdPinsAndSleep(BATTERY_SLEEP_CHECK_S);
+  batterySleepNow();
 }
 
 static void batteryReminder(const char* text) {
@@ -601,7 +668,10 @@ static void updateBattery() {
   // 4 = "checking": just started, not yet sure whether the charger is in
   batteryStateCode = (battery.state() == BATTERY_DISCONNECTED || battery.sure()) ? battery.state() : 4;
   batteryMinutesLeft = battery.minutesLeft();
-  if (battery.empty()) batteryEmpty = true; // the hardware loop shuts down
+  if (battery.empty() || (battery.critical() && !batteryStartForced)) {
+    batteryEmpty = true; // the hardware loop shuts down
+  }
+  if (startMarked && millis() > 60000UL) setStartMark(false); // this start held
 
   // Keep the learned drain/charge rates across restarts (NVS "drainRate",
   // "chargeRate"), checked every 10 minutes and written only when one moved by
@@ -952,7 +1022,8 @@ void audioTask(void * parameter) {
 // =============================================================================
 void setup() {
   checkBatterySleep(); // before anything else: these checks must be quick
-  checkNap();
+  if (checkNap()) checkFlatNapWake();
+  checkFlatStart();
   Serial.begin(115200);
   delay(500);
   Serial.println("\n=================================");

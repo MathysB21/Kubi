@@ -54,6 +54,54 @@ static const float BATTERY_PRESENT_V = 2.0f;
 // 3.4 V at rest, well clear of the protection's 2.5 V (the wiring guide's plan).
 static const float BATTERY_EMPTY_V = 3.30f;
 static const uint32_t BATTERY_EMPTY_HOLD_MS = 60000UL;
+// Below ~2.9 V the TP4056 only trickles (~0.13 A), less than Kubi's ~0.3 A: a
+// flat Kubi that starts on the charger can drain faster than he fills, drop out
+// at the protection's 2.5 V and start over. So he stays asleep (~20 mA) until
+// the cell reads BATTERY_START_V on the charger, and goes back to sleep if it
+// stays under BATTERY_CRITICAL_V while running (BatterySleepGuard, main.cpp).
+static const float BATTERY_START_V = 3.50f;
+static const float BATTERY_CRITICAL_V = 3.00f;
+static const uint32_t BATTERY_CRITICAL_HOLD_MS = 20000UL;
+// Charged enough to start whether or not the charging was noticed
+static const float BATTERY_WAKE_V = 3.75f;
+
+// Decides when a battery-sleeping Kubi may start. One reading a minute, taken
+// with everything off. Plain data without a constructor: it lives in RTC memory
+// through deep sleep. Tested by firmware/sim/battery_check.ps1.
+struct BatterySleepGuard {
+    float lastV, lowV;
+    bool charging;            // the charger seems to be in
+    uint16_t chargingChecks;
+
+    // presumeCharging: power just came back to flat cells, and after a
+    // protection cut-off only the charger does that
+    void begin(bool presumeCharging) {
+        lastV = lowV = 0;
+        charging = presumeCharging;
+        chargingChecks = 0;
+    }
+
+    bool readyToStart(float v) {
+        // No cells on the circuit: Kubi is running from the ESP32's own USB
+        if (v < BATTERY_PRESENT_V) return true;
+        if (lastV > 0) {
+            // Plugging in lifts the reading ~0.08 V at once. A weak port or a
+            // trickle lifts it less, so a slow climb from the lowest reading
+            // counts too. (Resting cells creep up as well once the load stops,
+            // but not as far as BATTERY_START_V.)
+            if (v - lastV >= 0.05f || v - lowV >= 0.12f) charging = true;
+            else if (v - lastV <= -0.05f) { charging = false; lowV = v; }
+        }
+        if (lowV <= 0 || v < lowV) lowV = v;
+        lastV = v;
+        chargingChecks = charging ? chargingChecks + 1 : 0;
+        return v >= BATTERY_WAKE_V || (charging && v >= BATTERY_START_V) || gaveUpWaiting();
+    }
+
+    // Two hours on the charger without getting there: start anyway, so a bad
+    // sense wire or a tired cell can never lock Kubi (and OTA) out for good
+    bool gaveUpWaiting() const { return chargingChecks >= 120; }
+};
 
 class BatteryMonitor {
 public:
@@ -67,6 +115,8 @@ public:
             _init = false;
             _lowSince = 0;
             _empty = false;
+            _critSince = 0;
+            _critical = false;
             return;
         }
         _disconnected = false;
@@ -92,6 +142,15 @@ public:
         }
         _fast += 0.4f * (v - _fast);
         _slow += 0.011f * (v - _slow); // ~3 min at one read per 2 s
+
+        // Too flat to run, on the charger or not (see BATTERY_CRITICAL_V)
+        if (_fast < BATTERY_CRITICAL_V) {
+            if (!_critSince) _critSince = nowMs ? nowMs : 1;
+            _critical = nowMs - _critSince >= BATTERY_CRITICAL_HOLD_MS;
+        } else {
+            _critSince = 0;
+            _critical = false;
+        }
 
         float step = _fast - _slow;
         if (step > 0.05f && _state == BATTERY_DRAINING) setState(BATTERY_CHARGING, nowMs);
@@ -175,6 +234,8 @@ public:
     bool warming() const { return !_disconnected && (!_init || _warmup > 0); }
     // True once Kubi should shut down to spare the cells (see BATTERY_EMPTY_V)
     bool empty() const { return _empty; }
+    // True once the cells are too flat to run on even while charging
+    bool critical() const { return _critical; }
     // False just after power-on until a plug-in step, a rise, or ten minutes
     // of history says whether the charger is in: there is no charger signal
     bool sure() const { return _sure && !_disconnected; }
@@ -258,6 +319,8 @@ private:
     bool _disconnected = false, _sure = false, _empty = false;
     float _rawV = 0;
     uint32_t _lowSince = 0;
+    bool _critical = false;
+    uint32_t _critSince = 0;
     bool _init = false, _resync = false;
     float _fast = 0, _slow = 0, _exact = 100;
     int _shown = 100;

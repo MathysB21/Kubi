@@ -87,12 +87,22 @@ function Manual() {
           <h1>Setup</h1>
           <h2>Charging Up</h2>
           <p>
-            Round the back there's a little slot with a <strong>USB-C</strong> port in it. That's where I eat. Any phone
-            charger with a USB-C cable will do.
+            Round the back there's a little slot with a <strong>USB-C</strong> port in it. That's where I eat, but
+            I'm fussy about the cable: the other end has to be the big, old-style USB plug (<strong>USB-A</strong>). A
+            laptop or any charger with that kind of port will do.
+          </p>
+          <p>
+            A cable with USB-C on <strong>both</strong> ends fits perfectly and does absolutely nothing.{" "}
+            <Aside>We found that out the hard way.</Aside> If you're not sure, check my app: it should say I'm charging.
           </p>
           <p>
             Charging from empty takes about 5 to 6 hours, a bit longer if you keep using me while I charge, which is
             perfectly fine.
+          </p>
+          <p>
+            If I'm completely flat, I need a bit of food before I can get up. I'll stay dark and only pop up about once a
+            minute to say <strong>Charging up - back soon!</strong> It can take an hour or so. Leave me plugged in and
+            I'll wake up by myself.
           </p>
           <p>
             There's another USB port somewhere on my insides. That one's Mathys's maintenance hatch: it can't charge
@@ -456,6 +466,7 @@ function Manual() {
             <li>Smarter power circuitry, so a charge lasts a lot longer</li>
             <li>Switching my speaker amp off between chimes, for even more battery</li>
             <li>A wire to my charger, so I know the moment I'm plugged in instead of working it out</li>
+            <li>A charging port that isn't fussy about cables</li>
           </ol>
         </section>
 
