@@ -104,7 +104,7 @@ static int wrapMascotScene(int index) {
 
 // --- MAZE (screen up) --- (mirrors main.cpp)
 int mazeViewFace = 0;
-static std::atomic<bool> mazeResetRequested(false);
+static std::atomic<int> mazeResetTo(-1);
 
 // --- NIGHT (NightMode.h, mirrors main.cpp) --- the Time Machine slider drives it
 static bool nightEnabled = true;
@@ -233,9 +233,10 @@ void hardwareSimulationThread() {
         display.setRotationForFace(rotationFaceFor(currentMode));
 
         bool mazeActive = mazeFaceActive(currentMode);
-        if (mazeResetRequested.exchange(false)) { // mirrors main.cpp
-            maze.resetProgress(mazeActive && mazeWasActive);
-            std::cout << "[MAZE] Progress reset: back to board 1, best times cleared" << std::endl;
+        int resetTo = mazeResetTo.exchange(-1); // mirrors main.cpp
+        if (resetTo >= 0) {
+            maze.resetProgress(mazeActive && mazeWasActive, resetTo);
+            std::cout << "[MAZE] Progress reset: back to board " << resetTo + 1 << ", best times from there on cleared" << std::endl;
         }
         if (mazeActive && !mazeWasActive) {
             maze.setViewFace(mazeViewFace);
@@ -804,7 +805,7 @@ int main() {
     });
 
     // Mirrors API.cpp 4b: POST /api/chime {"chime": name}
-    // Mirrors API.cpp: POST /api/maze/reset {"confirm": true}
+    // Mirrors API.cpp: POST /api/maze/reset {"confirm": true, "board"?: n}
     svr.Post("/api/maze/reset", [](const httplib::Request& req, httplib::Response& res) {
         addCors(res);
         JsonDocument body;
@@ -813,7 +814,13 @@ int main() {
             res.set_content("{\"error\":\"confirm required\"}", "application/json");
             return;
         }
-        mazeResetRequested = true;
+        int board = body["board"] | 1;
+        if (board < 1 || board > MAZE_BOARD_COUNT) {
+            res.status = 400;
+            res.set_content("{\"error\":\"no such board\"}", "application/json");
+            return;
+        }
+        mazeResetTo = board - 1;
         res.set_content("{\"status\":\"resetting\"}", "application/json");
     });
 

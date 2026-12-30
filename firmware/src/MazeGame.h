@@ -40,9 +40,11 @@ public:
     // in setup(); anything that needs the times calls it as well.
     static void loadProgress();
     // Back to board 1 with every best time forgotten. Trophies and the gold
-    // skin stay: they were earned. Hardware loop only; reloads board 1 if the
+    // skin stay: they were earned. Hardware loop only; reloads the board if the
     // maze is up.
-    void resetProgress(bool mazeUp);
+    // toBoard (0-based) > 0 instead undoes what someone else played: the times
+    // before that board stay, the rest go, and so do the trophies earned past it.
+    void resetProgress(bool mazeUp, int toBoard = 0);
     // The saved board index (0-based), how many boards have a best time, and
     // the most that ever had one (what the trophies go by). Any task may call it.
     static void readProgress(int& current, int& solved, int& top);

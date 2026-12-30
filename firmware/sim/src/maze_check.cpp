@@ -414,6 +414,19 @@ static int progressTest(bool gold) {
         settle(g, now, 3200);
         MazeGame::readProgress(cur, solved, top);
         expect(g.boardIndex() == 51 && cur == 51, "then on to board 52");
+        // Someone else played on from board 51: put it back to where it was
+        g.resetProgress(true, 50);
+        MazeGame::readProgress(cur, solved, top);
+        expect(cur == 50 && g.boardIndex() == 50 && solved == 50 && top == 50, "back to board 51: later times and trophies go");
+        expect(g.bestMs() == 0, "board 51 has no time again");
+        g.loadBoard(49);
+        expect(g.bestMs() == 61300, "board 50 still keeps its time");
+        uint16_t saved[100] = {};
+        p.getBytes("mzt0", saved, sizeof saved);
+        expect(saved[0] == 123 && saved[49] == 613 && saved[50] == 0 && p.getInt("mzTop", 0) == 50, "and it is saved that way");
+        g.loadBoard(50);
+        settle(g, now, 600);
+        winBoard(g, now);
         g.resetProgress(true);
         MazeGame::readProgress(cur, solved, top);
         expect(cur == 0 && solved == 0 && top == 51, "a reset clears the times and keeps the trophies");

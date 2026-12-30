@@ -48,7 +48,7 @@ extern volatile int nightFaces;
 extern volatile int nightLevel;
 extern volatile uint32_t nightPreviewUntil;
 extern volatile bool nightActive;
-extern volatile bool mazeResetRequested;
+extern volatile int mazeResetTo;
 
 // Diagnostics
 extern volatile float diagAccelX;
@@ -371,14 +371,21 @@ void setupAPIRoutes(AsyncWebServer& server) {
 
     // =========================================================================
     // 4b2. POST /api/maze/reset {"confirm": true}: back to board 1, every best
-    // time forgotten. The hardware loop does it (it owns the maze).
+    // time forgotten. With "board": n (1-based) back to that board instead: the
+    // times before it stay, later times and trophies go. The hardware loop does
+    // it (it owns the maze).
     // =========================================================================
     AsyncCallbackJsonWebHandler* mazeResetHandler = new AsyncCallbackJsonWebHandler("/api/maze/reset", [](AsyncWebServerRequest *request, JsonVariant &json) {
         if (!(json["confirm"] | false)) {
             request->send(400, "application/json", "{\"error\":\"confirm required\"}");
             return;
         }
-        mazeResetRequested = true;
+        int board = json["board"] | 1;
+        if (board < 1 || board > MAZE_BOARD_COUNT) {
+            request->send(400, "application/json", "{\"error\":\"no such board\"}");
+            return;
+        }
+        mazeResetTo = board - 1;
         request->send(200, "application/json", "{\"status\":\"resetting\"}");
     });
     server.addHandler(mazeResetHandler);

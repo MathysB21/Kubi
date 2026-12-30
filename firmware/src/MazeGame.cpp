@@ -197,17 +197,25 @@ void MazeGame::loadBoard(int index) {
     }
 }
 
-void MazeGame::resetProgress(bool mazeUp) {
+void MazeGame::resetProgress(bool mazeUp, int toBoard) {
     loadProgress();
-    memset(s_times, 0, sizeof(s_times));
+    if (toBoard < 0 || toBoard >= boardCount()) return;
+    memset(&s_times[toBoard], 0, sizeof(s_times) - toBoard * sizeof(s_times[0]));
     Preferences prefs;
     prefs.begin("kubi_settings", false);
     for (int i = 0; i < boardCount(); i += TIMES_PER_KEY) saveTimes(prefs, i);
-    prefs.putInt("mzCur", 0);
+    prefs.putInt("mzCur", toBoard);
+    if (toBoard > 0 && s_top > toBoard) { // or the next trophies would never show
+        s_top = toBoard;
+        prefs.putInt("mzTop", s_top);
+        prefs.putBool("goldSkin", false);
+        s_gold = false;
+    }
     prefs.end();
-    s_current = s_solved = 0;
-    if (mazeUp) loadBoard(0);
-    else { _board = 0; _best = 0; }
+    s_current = toBoard;
+    countSolved();
+    if (mazeUp) loadBoard(toBoard);
+    else { _board = toBoard; _best = 0; }
 }
 
 void MazeGame::readProgress(int& current, int& solved, int& top) {

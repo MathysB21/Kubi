@@ -91,7 +91,7 @@ static void pokeMascot() {
 
 // --- MAZE (screen up) ---
 int mazeViewFace = 0; // last upright face: the maze draws the way it did
-volatile bool mazeResetRequested = false; // POST /api/maze/reset; the hardware loop does it
+volatile int mazeResetTo = -1; // POST /api/maze/reset: board (0-based) to go back to; the hardware loop does it
 
 // --- NETWORK & TIME CONFIG ---
 const char* ntpServer          = "pool.ntp.org";
@@ -797,10 +797,11 @@ void core1HardwareTask(void * parameter) {
 
     // Entering the maze face starts the current board afresh
     bool mazeActive = mazeFaceActive(currentMode);
-    if (mazeResetRequested) {        // the app's "Reset maze progress"
-      mazeResetRequested = false;
-      maze.resetProgress(mazeActive && mazeWasActive);
-      Serial.println("[MAZE] Progress reset: back to board 1, best times cleared");
+    if (mazeResetTo >= 0) {          // the app's "Reset maze progress"
+      int to = mazeResetTo;
+      mazeResetTo = -1;
+      maze.resetProgress(mazeActive && mazeWasActive, to);
+      Serial.printf("[MAZE] Progress reset: back to board %d, best times from there on cleared\n", to + 1);
     }
     if (mazeActive && !mazeWasActive) {
       maze.setViewFace(mazeViewFace);
